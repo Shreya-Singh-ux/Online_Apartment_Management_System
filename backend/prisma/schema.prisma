@@ -1,0 +1,228 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  TENANT
+  OWNER
+  ADMIN
+}
+
+enum ListingStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum BookingStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+  COMPLETED
+}
+
+enum PaymentStatus {
+  SUCCESS
+  FAILED
+  REFUNDED
+}
+
+enum ComplaintStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+}
+
+enum DocStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  name         String
+  email        String   @unique
+  phone        String
+  passwordHash String
+  role         Role     @default(TENANT)
+  suspended    Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  apartments    Apartment[]
+  bookings      Booking[]
+  notifications Notification[]
+  wishlists     Wishlist[]
+  complaints    Complaint[]
+
+  @@index([role])
+}
+
+model Apartment {
+  id          Int           @id @default(autoincrement())
+  ownerId     Int
+  title       String
+  description String
+  address     String
+  locality    String
+  city        String
+  latitude    Float
+  longitude   Float
+  rent        Int
+  deposit     Int
+  maintenance Int           @default(0)
+  type        String
+  bedrooms    Int
+  furnishing  String
+  amenities   String[]
+  isAvailable Boolean       @default(true)
+  status      ListingStatus @default(PENDING)
+  adminNote   String?
+  createdAt   DateTime      @default(now())
+
+  owner        User                @relation(fields: [ownerId], references: [id])
+  images       ApartmentImage[]
+  documents    ApartmentDocument[]
+  bookings     Booking[]
+  wishlists    Wishlist[]
+  complaints   Complaint[]
+  availability Availability[]
+
+  @@index([ownerId])
+  @@index([status, isAvailable])
+  @@index([locality])
+  @@index([rent])
+}
+
+model ApartmentImage {
+  id          Int       @id @default(autoincrement())
+  apartmentId Int
+  url         String
+  apartment   Apartment @relation(fields: [apartmentId], references: [id], onDelete: Cascade)
+
+  @@index([apartmentId])
+}
+
+model ApartmentDocument {
+  id            Int       @id @default(autoincrement())
+  apartmentId   Int
+  docType       String
+  url           String
+  status        DocStatus @default(PENDING)
+  reviewNote    String?
+  reviewHistory Json      @default("[]")
+  uploadedAt    DateTime  @default(now())
+  reviewedAt    DateTime?
+  apartment     Apartment @relation(fields: [apartmentId], references: [id], onDelete: Cascade)
+
+  @@index([apartmentId])
+  @@index([status])
+}
+
+model Booking {
+  id             Int           @id @default(autoincrement())
+  tenantId       Int
+  apartmentId    Int
+  bookingDate    DateTime      @default(now())
+  moveInDate     DateTime
+  durationMonths Int
+  endDate        DateTime
+  rent           Int
+  deposit        Int
+  maintenance    Int
+  totalAmount    Int
+  status         BookingStatus @default(PENDING)
+  ownerNote      String?
+  cancelReason   String?
+  cancelledAt    DateTime?
+
+  tenant     User        @relation(fields: [tenantId], references: [id])
+  apartment  Apartment   @relation(fields: [apartmentId], references: [id])
+  payments   Payment[]
+  complaints Complaint[]
+
+  @@index([tenantId])
+  @@index([apartmentId, status])
+}
+
+model Payment {
+  id                Int           @id @default(autoincrement())
+  bookingId         Int
+  rentAmount        Int
+  depositAmount     Int
+  maintenanceAmount Int
+  amount            Int
+  method            String
+  cardLast4         String?
+  status            PaymentStatus
+  failureReason     String?
+  transactionId     String        @unique
+  receiptNo         String?       @unique
+  createdAt         DateTime      @default(now())
+  booking           Booking       @relation(fields: [bookingId], references: [id])
+
+  @@index([bookingId])
+}
+
+model Notification {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  type      String
+  message   String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+}
+
+model Wishlist {
+  id          Int       @id @default(autoincrement())
+  tenantId    Int
+  apartmentId Int
+  createdAt   DateTime  @default(now())
+  tenant      User      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  apartment   Apartment @relation(fields: [apartmentId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, apartmentId])
+}
+
+model Complaint {
+  id            Int             @id @default(autoincrement())
+  tenantId      Int
+  apartmentId   Int
+  bookingId     Int
+  category      String
+  description   String
+  imageUrl      String?
+  status        ComplaintStatus @default(OPEN)
+  ownerResponse String?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  tenant        User            @relation(fields: [tenantId], references: [id])
+  apartment     Apartment       @relation(fields: [apartmentId], references: [id])
+  booking       Booking         @relation(fields: [bookingId], references: [id])
+
+  @@index([tenantId])
+  @@index([apartmentId])
+}
+
+// Date ranges set by the owner. isAvailable=false blocks those dates for booking;
+// isAvailable=true is an informational "open" window shown to tenants.
+model Availability {
+  id          Int       @id @default(autoincrement())
+  apartmentId Int
+  startDate   DateTime
+  endDate     DateTime
+  isAvailable Boolean   @default(false)
+  note        String?
+  apartment   Apartment @relation(fields: [apartmentId], references: [id], onDelete: Cascade)
+
+  @@index([apartmentId])
+}
