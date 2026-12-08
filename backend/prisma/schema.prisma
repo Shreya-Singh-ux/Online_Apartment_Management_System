@@ -60,6 +60,7 @@ model User {
   notifications Notification[]
   wishlists     Wishlist[]
   complaints    Complaint[]
+  reviews       Review[]
 
   @@index([role])
 }
@@ -93,6 +94,7 @@ model Apartment {
   wishlists    Wishlist[]
   complaints   Complaint[]
   availability Availability[]
+  reviews      Review[]
 
   @@index([ownerId])
   @@index([status, isAvailable])
@@ -224,5 +226,20 @@ model Availability {
   note        String?
   apartment   Apartment @relation(fields: [apartmentId], references: [id], onDelete: Cascade)
 
+  @@index([apartmentId])
+}
+
+model Review {
+  id          Int       @id @default(autoincrement())
+  tenantId    Int
+  apartmentId Int
+  rating      Int
+  comment     String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  tenant      User      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  apartment   Apartment @relation(fields: [apartmentId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, apartmentId])
   @@index([apartmentId])
 }

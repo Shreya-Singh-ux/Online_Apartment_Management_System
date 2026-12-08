@@ -23,7 +23,7 @@ export default function Landing() {
           <p className="mt-3 fs-5">Browse approved listings on a map, compare three at a time, send a booking request and pay online. Owners reply inside the app.</p>
           <div className="mt-4 d-flex gap-2 flex-wrap">
             <Link to="/register" className="btn btn-amber btn-lg">Create a free account</Link>
-            <Link to="/apartments" className="btn btn-outline-light btn-lg">Browse on the map</Link>
+            <Link to="/apartments?view=map" className="btn btn-outline-light btn-lg">Browse on the map</Link>
           </div>
         </div>
       </section>
@@ -33,7 +33,7 @@ export default function Landing() {
             <input className="form-control" placeholder="Salt Lake, Park Street..." value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} /></div>
           <div className="col-6 col-md-2"><label className="form-label small fw-semibold">Bedrooms</label>
             <select className="form-select" value={f.bedrooms} onChange={(e) => setF({ ...f, bedrooms: e.target.value })}>
-              <option value="">Any</option><option value="1">1 BHK</option><option value="2">2 BHK</option><option value="3">3 BHK</option><option value="4">4+ BHK</option></select></div>
+              <option value="">Any</option><option value="0">Studio</option><option value="1">1 BHK</option><option value="2">2 BHK</option><option value="3">3 BHK</option><option value="4">4+ BHK</option></select></div>
           <div className="col-6 col-md-3"><label className="form-label small fw-semibold">Max rent (₹/month)</label>
             <input type="number" min="0" className="form-control" placeholder="30000" value={f.maxPrice} onChange={(e) => setF({ ...f, maxPrice: e.target.value })} /></div>
           <div className="col-md-2 d-grid"><button className="btn btn-primary">Search</button></div>

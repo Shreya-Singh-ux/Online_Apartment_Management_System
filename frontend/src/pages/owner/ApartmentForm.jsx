@@ -61,7 +61,7 @@ export default function ApartmentForm() {
           <div className="row"><div className="col"><Field label="Locality"><input className="form-control" required value={f.locality} onChange={set("locality")} /></Field></div>
             <div className="col"><Field label="City"><input className="form-control" required value={f.city} onChange={set("city")} /></Field></div></div>
           <div className="row">
-            <div className="col-md-4"><Field label="Type"><select className="form-select" value={f.type} onChange={set("type")}>{["Apartment", "Studio", "Villa", "Penthouse", "Independent Floor"].map((t) => <option key={t}>{t}</option>)}</select></Field></div>
+            <div className="col-md-4"><Field label="Type"><select className="form-select" value={f.type} onChange={set("type")}>{["Apartment", "Studio", "Villa", "Penthouse", "Independent Floor", "Duplex", "Service Apartment"].map((t) => <option key={t}>{t}</option>)}</select></Field></div>
             <div className="col-md-4"><Field label="Bedrooms (0 = studio)"><input type="number" min="0" max="10" className="form-control" required value={f.bedrooms} onChange={set("bedrooms")} /></Field></div>
             <div className="col-md-4"><Field label="Furnishing"><select className="form-select" value={f.furnishing} onChange={set("furnishing")}><option value="FURNISHED">Furnished</option><option value="SEMI_FURNISHED">Semi-furnished</option><option value="UNFURNISHED">Unfurnished</option></select></Field></div>
           </div>

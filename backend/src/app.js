@@ -3,6 +3,8 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import multer from "multer";
+import path from "path";
+import { fileURLToPath } from "url";
 import { ZodError } from "zod";
 import { UPLOAD_DIR } from "./middleware/upload.js";
 import auth from "./routes/auth.js";
@@ -21,6 +23,7 @@ app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } })); // a
 app.use(cors({ origin: (process.env.CLIENT_URL || "http://localhost:5173").split(",") }));
 app.use(express.json({ limit: "1mb" }));
 app.use("/uploads", express.static(UPLOAD_DIR));
+app.use("/seed-images", express.static(path.join(path.dirname(fileURLToPath(import.meta.url)), "../seed-images")));
 
 app.get("/api/health", (req, res) => res.json({ status: "ok" }));
 app.use("/api/auth", auth);

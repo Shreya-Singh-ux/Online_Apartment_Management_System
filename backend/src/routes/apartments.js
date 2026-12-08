@@ -1,12 +1,13 @@
 import { Router } from "express";
-import { prisma, HttpError, wrap, parse, toId, z, noteAdmins } from "../lib/utils.js";
+import { prisma, HttpError, wrap, parse, toId, z, noteAdmins, safeNotify } from "../lib/utils.js";
+import { distanceKm, nearestByCategory, LANDMARK_CATEGORIES } from "../lib/landmarks.js";
 import { authenticate, optionalAuth, requireRole } from "../middleware/auth.js";
 import { imageUpload, docUpload, fileUrl } from "../middleware/upload.js";
 
 const router = Router();
 
 const FURNISHING = ["FURNISHED", "SEMI_FURNISHED", "UNFURNISHED"];
-const TYPES = ["Apartment", "Studio", "Villa", "Penthouse", "Independent Floor"];
+const TYPES = ["Apartment", "Studio", "Villa", "Penthouse", "Independent Floor", "Duplex", "Service Apartment"];
 
 // Amenities can arrive as an array (JSON) or a comma-separated string (multipart form)
 const amenities = z.preprocess(
@@ -30,13 +31,14 @@ const apartmentSchema = z.object({
   amenities,
 });
 
-const listInclude = { images: { take: 1, orderBy: { id: "asc" } }, owner: { select: { id: true, name: true } } };
+const listInclude = { images: { take: 1, orderBy: { id: "asc" } }, owner: { select: { id: true, name: true } }, reviews: { select: { rating: true } } };
 
-function distanceKm(lat1, lon1, lat2, lon2) {
-  const r = (d) => (d * Math.PI) / 180;
-  const a = Math.sin(r(lat2 - lat1) / 2) ** 2 + Math.cos(r(lat1)) * Math.cos(r(lat2)) * Math.sin(r(lon2 - lon1) / 2) ** 2;
-  return 6371 * 2 * Math.asin(Math.sqrt(a));
-}
+const ratingSummary = (reviews = []) => {
+  const ratingCount = reviews.length;
+  const ratingAvg = ratingCount ? Number((reviews.reduce((s, r) => s + r.rating, 0) / ratingCount).toFixed(1)) : null;
+  return { ratingAvg, ratingCount };
+};
+const withRating = ({ reviews, ...rest }) => ({ ...rest, ...ratingSummary(reviews) });
 
 // FR-02 + FR-17: public search (only APPROVED listings)
 router.get("/", wrap(async (req, res) => {
@@ -49,10 +51,12 @@ router.get("/", wrap(async (req, res) => {
     bedrooms: z.coerce.number().int().min(0).max(10).optional(),
     furnishing: z.enum(FURNISHING).optional(),
     available: z.enum(["true", "false"]).optional(),
-    sort: z.enum(["rent_asc", "rent_desc", "newest"]).default("newest"),
+    sort: z.enum(["rent_asc", "rent_desc", "newest", "rating_desc"]).default("newest"),
     lat: z.coerce.number().min(-90).max(90).optional(),
     lng: z.coerce.number().min(-180).max(180).optional(),
     radius: z.coerce.number().positive().max(200).optional(),
+    near: z.string().trim().max(80).optional(),
+    nearMaxKm: z.coerce.number().positive().max(20).default(3),
   }), req.query);
 
   if (q.minPrice != null && q.maxPrice != null && q.minPrice > q.maxPrice) throw new HttpError(400, "Minimum price cannot exceed maximum price");
@@ -68,7 +72,17 @@ router.get("/", wrap(async (req, res) => {
   if (q.available) where.isAvailable = q.available === "true";
 
   const orderBy = q.sort === "rent_asc" ? { rent: "asc" } : q.sort === "rent_desc" ? { rent: "desc" } : { createdAt: "desc" };
-  let apartments = await prisma.apartment.findMany({ where, orderBy, include: listInclude });
+  let apartments = (await prisma.apartment.findMany({ where, orderBy, include: listInclude }))
+    .map(withRating)
+    .map((a) => ({ ...a, proximity: nearestByCategory(a.latitude, a.longitude) }));
+  if (q.sort === "rating_desc") apartments.sort((a, b) => (b.ratingAvg || 0) - (a.ratingAvg || 0) || b.ratingCount - a.ratingCount);
+
+  if (q.near) {
+    const reqCats = q.near.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+    const bad = reqCats.find((c) => !LANDMARK_CATEGORIES.includes(c));
+    if (bad) throw new HttpError(400, `Invalid proximity category: ${bad}`);
+    apartments = apartments.filter((a) => reqCats.every((c) => a.proximity[c] && a.proximity[c].distanceKm <= q.nearMaxKm));
+  }
 
   if (q.lat != null && q.lng != null) {
     apartments = apartments.map((a) => ({ ...a, distanceKm: Number(distanceKm(q.lat, q.lng, a.latitude, a.longitude).toFixed(1)) }));
@@ -92,7 +106,7 @@ router.get("/mine", authenticate, requireRole("OWNER"), wrap(async (req, res) =>
 router.get("/compare", wrap(async (req, res) => {
   const ids = String(req.query.ids || "").split(",").filter(Boolean).map(toId);
   if (ids.length < 2 || ids.length > 3) throw new HttpError(400, "Select 2 or 3 apartments to compare");
-  const apartments = await prisma.apartment.findMany({ where: { id: { in: ids }, status: "APPROVED" }, include: listInclude });
+  const apartments = (await prisma.apartment.findMany({ where: { id: { in: ids }, status: "APPROVED" }, include: listInclude })).map(withRating);
   if (apartments.length !== ids.length) throw new HttpError(404, "One or more apartments are not available for comparison");
   res.json({ apartments });
 }));
@@ -106,13 +120,50 @@ router.get("/:id", optionalAuth, wrap(async (req, res) => {
       images: { orderBy: { id: "asc" } },
       owner: { select: { id: true, name: true, phone: true, email: true } },
       availability: { where: { endDate: { gte: new Date() } }, orderBy: { startDate: "asc" } },
+      reviews: { orderBy: { updatedAt: "desc" }, include: { tenant: { select: { id: true, name: true } } } },
     },
   });
   if (!a) throw new HttpError(404, "Apartment not found");
   const canSeeUnapproved = req.user && (req.user.role === "ADMIN" || req.user.id === a.ownerId);
   if (a.status !== "APPROVED" && !canSeeUnapproved) throw new HttpError(404, "Apartment not found");
   if (!req.user) a.owner = { id: a.owner.id, name: a.owner.name }; // hide contact details from anonymous visitors
-  res.json({ apartment: a });
+  const canReview = req.user?.role === "TENANT"
+    ? (await prisma.booking.count({ where: { apartmentId: id, tenantId: req.user.id, status: { in: ["APPROVED", "COMPLETED"] } } })) > 0
+    : false;
+  res.json({ apartment: { ...a, ...ratingSummary(a.reviews), proximity: nearestByCategory(a.latitude, a.longitude), canReview } });
+}));
+
+// Verified tenant reviews (requires an APPROVED or COMPLETED booking)
+router.post("/:id/reviews", authenticate, requireRole("TENANT"), wrap(async (req, res) => {
+  const apartmentId = toId(req.params.id);
+  const d = parse(z.object({
+    rating: z.coerce.number().int().min(1).max(5),
+    comment: z.string().trim().min(5, "Review must be at least 5 characters").max(1000),
+  }), req.body);
+
+  const a = await prisma.apartment.findUnique({ where: { id: apartmentId } });
+  if (!a || a.status !== "APPROVED") throw new HttpError(404, "Apartment not found");
+
+  const eligible = await prisma.booking.findFirst({
+    where: { apartmentId, tenantId: req.user.id, status: { in: ["APPROVED", "COMPLETED"] } },
+  });
+  if (!eligible) throw new HttpError(403, "Only tenants with an approved or completed booking can review this apartment");
+
+  const review = await prisma.review.upsert({
+    where: { tenantId_apartmentId: { tenantId: req.user.id, apartmentId } },
+    create: { tenantId: req.user.id, apartmentId, rating: d.rating, comment: d.comment },
+    update: { rating: d.rating, comment: d.comment },
+    include: { tenant: { select: { id: true, name: true } } },
+  });
+  await safeNotify(a.ownerId, "NEW_REVIEW", `${req.user.name} left a ${d.rating}-star review on "${a.title}".`);
+  res.status(201).json({ message: "Review saved", review });
+}));
+
+router.delete("/:id/reviews", authenticate, requireRole("TENANT"), wrap(async (req, res) => {
+  const apartmentId = toId(req.params.id);
+  const r = await prisma.review.deleteMany({ where: { tenantId: req.user.id, apartmentId } });
+  if (!r.count) throw new HttpError(404, "Review not found");
+  res.json({ message: "Review removed" });
 }));
 
 // FR-10 / FR-13: owner creates a listing (goes to PENDING for admin approval)
